@@ -2753,23 +2753,40 @@ export function createSession(opts: SessionOptions = {}): Session {
   const labelsToConfirm = opts.confirmLabels ?? confirmLabels(process.env)
   const confirmMemory = new ConfirmMemory()
   let confirmSeq = 0
+  /**
+   * What a coordinate click lands on, per window and point. The hit test is an accessibility query of the app under the
+   * point (50-300 ms in a large web page or Xcode) and it ran on every coordinate click while labels were listed. A
+   * control does not move between two clicks on the same point of the same window, so the answer is kept; window ids
+   * are never reused, so a closed window's entries are simply never read again.
+   */
+  const clickTargets = new Map<string, { control?: string; app?: string }>()
 
   /** The control a mutating call would act on, when its label is one the operator listed and no "Always" covers it. */
   function confirmationNeeded(tool: string, args: Record<string, unknown>): { label: string; control: string; app?: string; window?: string } | undefined {
     let control = namedControl(tool, args)
     let app = typeof args.target_app === 'string' ? args.target_app : undefined
     if (!control && COORDINATE_CLICKS.has(tool) && Array.isArray(args.coordinate) && typeof n.elementAtPoint === 'function') {
-      try {
-        const targetPid = () => {
-          const bundleId = windowFor(args)?.bundleId ?? app
-          return bundleId ? n.listRunningApps().find(entry => entry.bundleId === bundleId)?.pid : undefined
-        }
-        const hit = elementAt(n, Number(args.coordinate[0]), Number(args.coordinate[1]), targetPid)
-        if (hit) {
-          control = hit.label ?? (typeof hit.value === 'string' ? hit.value : undefined) ?? undefined
-          if (!app && hit.pid) app = n.listRunningApps().find(entry => entry.pid === hit.pid)?.bundleId
-        }
-      } catch { /* no hit test: nothing to confirm by label */ }
+      const x = Number(args.coordinate[0])
+      const y = Number(args.coordinate[1])
+      const key = `${windowFor(args)?.windowId ?? 'screen'}:${Math.round(x)},${Math.round(y)}`
+      let known = clickTargets.get(key)
+      if (!known) {
+        known = {}
+        try {
+          const targetPid = () => {
+            const bundleId = windowFor(args)?.bundleId ?? app
+            return bundleId ? n.listRunningApps().find(entry => entry.bundleId === bundleId)?.pid : undefined
+          }
+          const hit = elementAt(n, x, y, targetPid)
+          if (hit) {
+            known.control = hit.label ?? (typeof hit.value === 'string' ? hit.value : undefined) ?? undefined
+            if (hit.pid) known.app = n.listRunningApps().find(entry => entry.pid === hit.pid)?.bundleId
+          }
+        } catch { /* no hit test: nothing to confirm by label */ }
+        clickTargets.set(key, known)
+      }
+      control = known.control
+      app ??= known.app
     }
     const label = matchingLabel(control, labelsToConfirm)
     if (!label || !control) return undefined

@@ -209,3 +209,21 @@ test('the click the person just confirmed is not refused as user_active for the 
     else process.env.COMPUTER_USE_USER_IDLE_MS = saved
   }
 })
+
+test('a second click on the same point of a window reuses the first hit test, and still asks', async () => {
+  const native = fakeNative()
+  let hitTests = 0
+  native.elementAtPoint = () => { hitTests += 1; return native.hit }
+  const { directory, control } = withCard()
+  const client = await connectInProcess(createComputerUseServer({ native, profile: 'desktop', disableSessionLock: true, operatorControl: control, confirmLabels: ['Send'] }))
+  const you = person(directory, ['confirm', 'confirm', 'confirm'])
+  try {
+    await client.callTool('click', { coordinate: [500, 400], target_window_id: 1 })
+    await client.callTool('click', { coordinate: [500, 400], target_window_id: 1 })
+    assert.equal(clicks(native), 2)
+    assert.equal(you.seen.length, 2, 'each click on "Send" was confirmed')
+    assert.equal(hitTests, 1, 'one hit test for one point')
+    await client.callTool('click', { coordinate: [300, 200], target_window_id: 1 })
+    assert.equal(hitTests, 2, 'another point is hit-tested')
+  } finally { await you.stop(); await client.close() }
+})
