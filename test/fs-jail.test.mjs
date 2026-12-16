@@ -5,7 +5,7 @@ import test from 'node:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { fsRootsViolation, resolveForJail, fsRoots, enforceFsRoots } from '../dist/session/fs-jail.js'
+import { fsRootsViolation, resolveForJail, fsRoots, enforceFsRoots, negotiatedRoots } from '../dist/session/fs-jail.js'
 import { createSession } from '../dist/session.js'
 
 function withRoots(roots, fn) {
@@ -254,4 +254,16 @@ test('a jailed write lands on the canonical path, not the symlinked one', async 
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+// ── negotiatedRoots: one lookup for the client's roots ───────────────────
+
+test('negotiatedRoots takes the request\'s roots first, then the session\'s', () => {
+  assert.deepEqual(negotiatedRoots(['/work/a'], () => ['/work/b']), ['/work/a'])
+  assert.deepEqual(negotiatedRoots(undefined, () => ['/work/b']), ['/work/b'])
+})
+
+test('negotiatedRoots is undefined when the client named no roots', () => {
+  assert.equal(negotiatedRoots(undefined, undefined), undefined)
+  assert.equal(negotiatedRoots(undefined, () => undefined), undefined)
 })

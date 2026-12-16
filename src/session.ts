@@ -70,7 +70,7 @@ import { LiveWatcher } from './session/live-watcher.js'
 import { BlenderBridge, BlenderBridgeError } from './session/blender-handlers.js'
 import { ScreenRecorder, RecorderError, chaptersFor, recordingDir, writeChapters } from './session/screen-recorder.js'
 import { createMacDragSource, type DragSource, type DragSourceSession } from './session/drag-source.js'
-import { enforceFsRoots, fsBoundaryEnforced } from './session/fs-jail.js'
+import { enforceFsRoots, fsBoundaryEnforced, negotiatedRoots } from './session/fs-jail.js'
 import { emptyTrash, trashCount } from './session/desktop-files.js'
 import { isSystemKeyText, systemKeyPress, type SystemPress } from './session/keys.js'
 import { defaultAppsBackend, parseAppType, resolveApp, type DefaultAppRead } from './session/default-apps.js'
@@ -701,6 +701,9 @@ export function createSession(opts: SessionOptions = {}): Session {
     return Boolean(meta && toolInProfile(meta, profileName) && toolAvailableOn(meta, process.platform, opts.groups ?? []))
   }
 
+  /** The MCP client's roots for this call, from the request or the session (one place instead of eight copies). */
+  const clientRootsFor = (requestContext?: SessionRequestContext) => negotiatedRoots(requestContext?.clientRoots, opts.getClientRoots)
+
   /** Every reply through the result contract: effect, route and delivery on actions; hint and next_call on refusals. */
   async function dispatchChecked(
     tool: string,
@@ -847,7 +850,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       return result
     }
 
-    if (requestContext?.preflight) return { content: [{ type: 'text', text: JSON.stringify({ authorized: true, clientRoots: requestContext.clientRoots ?? opts.getClientRoots?.() }) }] }
+    if (requestContext?.preflight) return { content: [{ type: 'text', text: JSON.stringify({ authorized: true, clientRoots: clientRootsFor(requestContext) }) }] }
 
     // 8.0: a password or a one-time code is the person's to type. On a sign-in or verification screen the call is
     // refused and the desktop handed to them until they press Resume.
@@ -937,7 +940,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       if (tool === 'measure_capture') {
         return measureWindow(args, {
           native: n, targets: targetController, fields: savedFields, ...(macosHelper ? { helper: macosHelper } : {}), ...(signal ? { signal } : {}),
-          ...(requestContext?.clientRoots ?? opts.getClientRoots?.() ? { clientRoots: requestContext?.clientRoots ?? opts.getClientRoots?.() } : {}),
+          ...(clientRootsFor(requestContext) ? { clientRoots: clientRootsFor(requestContext) } : {}),
         })
       }
       if (tool === 'stroke_loop') return strokeLoopTool(args, signal, requestContext)
@@ -961,7 +964,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       if (tool === 'key' && isSystemKeyText(args.text, opts.platform ?? process.platform)) return systemKeyTool(args, signal)
       if (tool === 'filesystem' && args.mode === 'empty_trash') return emptyTrashTool(signal, onProgress, requestContext)
       if (tool === 'agent_pointer' && typeof args.text === 'string' && args.text) return pointAtText(args, signal)
-      const clientRoots = requestContext?.clientRoots ?? opts.getClientRoots?.()
+      const clientRoots = clientRootsFor(requestContext)
       const extracted = await handleAdminTool(tool, args, {
         spawnBounded,
         getPowerShellExe,
@@ -1803,7 +1806,7 @@ export function createSession(opts: SessionOptions = {}): Session {
   async function emptyTrashTool(signal?: AbortSignal, onProgress?: ProgressReporter, requestContext?: SessionRequestContext): Promise<ToolResult> {
     const tool = 'filesystem'
     const platform = opts.platform ?? process.platform
-    const clientRoots = requestContext?.clientRoots ?? opts.getClientRoots?.()
+    const clientRoots = clientRootsFor(requestContext)
     if (fsBoundaryEnforced(clientRoots)) {
       return errJson({ error: 'fs_root_denied', tool, mode: 'empty_trash', message: 'The trash holds files from everywhere, so emptying it is refused while filesystem roots are in force.' })
     }
@@ -1958,7 +1961,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     if (!Object.keys(request).length) return invalid(`set: give one or more of ${SYSTEM_SETTINGS.join(', ')}.`)
     if (typeof request.wallpaper === 'string') {
       const file = isAbsolute(request.wallpaper) ? request.wallpaper : join(homedir(), 'Desktop', request.wallpaper)
-      const jail = enforceFsRoots(file, requestContext?.clientRoots ?? opts.getClientRoots?.())
+      const jail = enforceFsRoots(file, clientRootsFor(requestContext))
       if (jail.violation) return errJson({ ...jail.violation, tool })
       if (!existsSync(jail.path)) return errJson({ error: 'file_not_found', tool, path: request.wallpaper, message: 'No image at that path.' })
       request = { ...request, wallpaper: jail.path }
@@ -2296,7 +2299,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     for (const entry of raw) {
       const expanded = entry.startsWith('~/') ? join(homedir(), entry.slice(2)) : entry
       const file = isAbsolute(expanded) ? expanded : join(homedir(), 'Desktop', expanded)
-      const jail = enforceFsRoots(file, requestContext?.clientRoots ?? opts.getClientRoots?.())
+      const jail = enforceFsRoots(file, clientRootsFor(requestContext))
       if (jail.violation) return errJson({ ...jail.violation, tool })
       if (!existsSync(jail.path)) return errJson({ error: 'file_not_found', tool, path: entry, message: 'Nothing at that path (a relative path is read from the Desktop).' })
       paths.push(jail.path)
@@ -2330,7 +2333,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     if (target.kind === 'file') {
       const expanded = target.path.startsWith('~/') ? join(homedir(), target.path.slice(2)) : target.path
       const file = isAbsolute(expanded) ? expanded : join(homedir(), 'Desktop', expanded)
-      const jail = enforceFsRoots(file, requestContext?.clientRoots ?? opts.getClientRoots?.())
+      const jail = enforceFsRoots(file, clientRootsFor(requestContext))
       if (jail.violation) return errJson({ ...jail.violation, tool })
       let info: ReturnType<typeof statSync>
       try { info = statSync(jail.path) } catch { return errJson({ error: 'file_not_found', tool, path: args.path, message: 'Nothing at that path (a relative path is read from the Desktop).' }) }
@@ -2436,7 +2439,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     }
     const paths = Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === 'string') : []
     if (paths.length === 0 || paths.length > 20) return errJson({ error: 'invalid_arguments', tool: 'drop_files', message: 'paths: 1 to 20 absolute file paths.' })
-    const clientRoots = requestContext?.clientRoots ?? opts.getClientRoots?.()
+    const clientRoots = clientRootsFor(requestContext)
     const files: string[] = []
     for (const path of paths) {
       if (!isAbsolute(path)) return errJson({ error: 'invalid_arguments', tool: 'drop_files', path, message: 'Every path must be absolute.' })
