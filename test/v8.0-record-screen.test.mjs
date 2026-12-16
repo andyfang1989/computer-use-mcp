@@ -178,3 +178,21 @@ test('a recorder that cannot record is refused by name', { skip: process.platfor
     assert.equal(payload(result).error, 'screen_recording_denied')
   } finally { await client.close() }
 })
+
+test('two starts at once run one recorder; the second is refused as recording_active', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
+  const { control, recorder, log } = setup()
+  const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'full', disableSessionLock: true, operatorControl: control, screenRecorder: recorder, skills: false }))
+  try {
+    const [first, second] = await Promise.all([
+      client.callTool('record_screen', { action: 'start', target_window_id: 1 }),
+      client.callTool('record_screen', { action: 'start', target_window_id: 1 }),
+    ])
+    const refused = [first, second].filter(result => result.isError)
+    assert.equal(refused.length, 1, 'one start records, the other is refused')
+    assert.equal(payload(refused[0]).error, 'recording_active')
+    assert.equal(log.length, 1, 'one recorder process')
+    const stopped = await client.callTool('record_screen', { action: 'stop' })
+    assert.equal(stopped.isError, undefined)
+    assert.equal(log[0].killed ?? log[0].lines.at(-1), 'stop', 'the one recorder was stopped')
+  } finally { await client.close() }
+})

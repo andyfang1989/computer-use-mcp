@@ -141,6 +141,13 @@ export class ScreenRecorder {
   readonly #stopTimeoutMs: number
   readonly #platform: NodeJS.Platform
   #active: Active | undefined
+  /**
+   * A start in progress. `#active` is set only once the recorder says it started, seconds after the check for a
+   * recording already running (the helper is built on first use, then ScreenCaptureKit starts), so two starts at once
+   * both passed that check: two recorders ran, and the first one was never stopped. A start that arrives meanwhile is
+   * now refused like one during a recording.
+   */
+  #starting = false
   #poll: ReturnType<typeof setInterval> | undefined
   /** The result of a recording that ended by itself (Stop on the card, max_seconds, the window closing). */
   #ended: (Record<string, unknown> & { path: string }) | undefined
@@ -196,7 +203,9 @@ export class ScreenRecorder {
   async start(request: RecordingStart): Promise<Record<string, unknown>> {
     if (this.#platform !== 'darwin') throw new RecorderError('platform_unsupported', 'record_screen needs macOS 14 or later (ScreenCaptureKit).')
     if (this.#active) throw new RecorderError('recording_active', `Already recording ${this.#active.label} to ${this.#active.path}.`, { path: this.#active.path })
+    if (this.#starting) throw new RecorderError('recording_active', 'A recording is starting; stop it once it has started before starting another.')
     if (request.name !== undefined && !NAME.test(request.name)) throw new RecorderError('invalid_arguments', 'name: letters, digits, dot, dash or underscore, up to 48')
+    this.#starting = true
     const helper = await this.#compile()
     if (!helper.ok) throw new RecorderError('recorder_unavailable', `The recorder could not be built: ${helper.reason}`, { remediation: helper.remediation })
     try { mkdirSync(this.#dir, { recursive: true, mode: 0o700 }) } catch (error) {
@@ -257,6 +266,7 @@ export class ScreenRecorder {
       width: Number(first.width) || undefined, height: Number(first.height) || undefined, fps: Number(first.fps) || undefined,
     }
     this.#active = active
+    this.#starting = false
     this.#ended = undefined
     this.#endedReported = false
     this.#control?.recording({ target: request.label, since: active.startedAt })
