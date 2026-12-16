@@ -48,15 +48,16 @@ export function privateAddressReason(address: string): string | undefined {
  * Whether `host` is named in `COMPUTER_USE_SCRAPE_ALLOWED_HOSTS`. An entry is a host name, matched exactly, or `*.`
  * and a domain, for that domain and every name under it: `*.corp.example` allows `corp.example`,
  * `wiki.corp.example` and `a.b.corp.example`, so an intranet does not have to be listed host by host. A bare `*` is
- * ignored: allowing every host is what `COMPUTER_USE_SCRAPE_ALLOW_PRIVATE=true` is for.
+ * ignored, as is a bare `*.` with no domain: allowing every host is what `COMPUTER_USE_SCRAPE_ALLOW_PRIVATE=true` is
+ * for. A name under the domain must sit on a dot boundary, so `*.corp.example` does not allow `evilcorp.example`.
  */
 export function allowedHost(host: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const entries = (env.COMPUTER_USE_SCRAPE_ALLOWED_HOSTS ?? '').split(',').map(entry => entry.trim().toLowerCase()).filter(Boolean)
   return entries.some(entry => {
-    if (entry === '*') return false
     if (!entry.startsWith('*.')) return host === entry
     const domain = entry.slice(2)
-    return host === domain || host.endsWith(domain)
+    if (!domain) return false
+    return host === domain || host.endsWith('.' + domain)
   })
 }
 

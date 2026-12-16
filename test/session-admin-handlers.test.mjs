@@ -335,10 +335,20 @@ test('a *.domain entry allows the domain and the names under it, and nothing els
   for (const host of ['corp.example.org', 'example', 'wiki.internal.example', 'other.example']) {
     assert.equal(allowedHost(host, env), false, host)
   }
+  // A name must sit on a dot boundary: a look-alike domain you do not own ends with the text but is not under it.
+  for (const host of ['evilcorp.example', 'notcorp.example', 'xcorp.example']) {
+    assert.equal(allowedHost(host, env), false, host)
+  }
   assert.equal(allowedHost('anything.example', { COMPUTER_USE_SCRAPE_ALLOWED_HOSTS: '*' }), false, 'a bare * allows nothing')
+  // A bare `*.` with no domain must not become allow-all (every string ends with '').
+  for (const host of ['anything.evil.com', 'router.local', 'corp.example']) {
+    assert.equal(allowedHost(host, { COMPUTER_USE_SCRAPE_ALLOWED_HOSTS: '*.' }), false, host)
+  }
   assert.equal(allowedHost('wiki.corp.example', {}), false, 'unset allows nothing')
   // A name under the domain is fetched whatever it resolves to; a name outside it is still checked.
   const lookup = async () => ['10.1.2.3']
   assert.equal((await checkFetchUrl('http://wiki.corp.example/', { env, lookup })).ok, true)
   assert.equal((await checkFetchUrl('http://corp.example.org/', { env, lookup })).ok, false)
+  // The look-alike domain is not allow-listed, so it is still subject to the private-address check.
+  assert.equal((await checkFetchUrl('http://evilcorp.example/', { env, lookup })).ok, false)
 })
