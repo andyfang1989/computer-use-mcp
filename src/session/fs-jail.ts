@@ -94,6 +94,19 @@ export function fsRootsViolation(target: string, clientRoots?: readonly string[]
   }
 }
 
+/**
+ * The folders the MCP client allows for one call: the request's own (the stateless HTTP transport carries them on each
+ * request), else the session's. Undefined when the client named none, so callers have one case to handle instead of
+ * two: no list is no client boundary.
+ */
+export function negotiatedRoots(
+  fromRequest: readonly string[] | undefined,
+  fromSession: (() => readonly string[] | undefined) | undefined,
+): readonly string[] | undefined {
+  const roots = fromRequest ?? fromSession?.()
+  return roots?.length ? roots : undefined
+}
+
 export type FsRootDecision =
   | { violation: FsRootViolation }
   | { violation: null; path: string }
