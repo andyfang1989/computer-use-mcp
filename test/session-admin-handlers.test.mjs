@@ -291,7 +291,7 @@ test('process_kill list on Windows reads tasklist, sorts by memory and honours l
 })
 
 // ── 7.7.0 (K9): scrape fetches public addresses only, and checks every redirect ───────────────────────────
-import { checkFetchUrl, privateAddressReason } from '../dist/session/url-guard.js'
+import { allowedHost, checkFetchUrl, privateAddressReason } from '../dist/session/url-guard.js'
 
 test('scrape refuses loopback, link-local, private and local names, with what to do instead', async () => {
   const fetched = []
@@ -325,4 +325,20 @@ test('the address classes, and the opt-ins', async () => {
   for (const address of ['93.184.215.14', '172.32.0.1', '8.8.8.8', '2606:4700::1111']) assert.equal(privateAddressReason(address), undefined, address)
   assert.equal((await checkFetchUrl('http://127.0.0.1/', { env: { COMPUTER_USE_SCRAPE_ALLOW_PRIVATE: 'true' } })).ok, true)
   assert.equal((await checkFetchUrl('http://wiki.internal/', { env: { COMPUTER_USE_SCRAPE_ALLOWED_HOSTS: 'wiki.internal' } })).ok, true)
+})
+
+test('a *.domain entry allows the domain and the names under it, and nothing else', async () => {
+  const env = { COMPUTER_USE_SCRAPE_ALLOWED_HOSTS: 'wiki.internal, *.corp.example' }
+  for (const host of ['corp.example', 'wiki.corp.example', 'a.b.corp.example', 'wiki.internal']) {
+    assert.equal(allowedHost(host, env), true, host)
+  }
+  for (const host of ['corp.example.org', 'example', 'wiki.internal.example', 'other.example']) {
+    assert.equal(allowedHost(host, env), false, host)
+  }
+  assert.equal(allowedHost('anything.example', { COMPUTER_USE_SCRAPE_ALLOWED_HOSTS: '*' }), false, 'a bare * allows nothing')
+  assert.equal(allowedHost('wiki.corp.example', {}), false, 'unset allows nothing')
+  // A name under the domain is fetched whatever it resolves to; a name outside it is still checked.
+  const lookup = async () => ['10.1.2.3']
+  assert.equal((await checkFetchUrl('http://wiki.corp.example/', { env, lookup })).ok, true)
+  assert.equal((await checkFetchUrl('http://corp.example.org/', { env, lookup })).ok, false)
 })

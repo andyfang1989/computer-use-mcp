@@ -5,7 +5,8 @@
  * behalf. It used to reach loopback services, the router, the cloud metadata endpoint (169.254.169.254) and anything
  * else on the private network. It now fetches public addresses only, checks every address a name resolves to, and
  * follows redirects itself so each hop is checked too. `COMPUTER_USE_SCRAPE_ALLOW_PRIVATE=true` lifts the rule;
- * `COMPUTER_USE_SCRAPE_ALLOWED_HOSTS` (comma-separated host names) allows named hosts whatever they resolve to.
+ * `COMPUTER_USE_SCRAPE_ALLOWED_HOSTS` (comma-separated host names, or `*.domain` for a domain and the names under it)
+ * allows named hosts whatever they resolve to.
  */
 
 import { lookup as dnsLookup } from 'node:dns/promises'
@@ -43,6 +44,22 @@ export function privateAddressReason(address: string): string | undefined {
   return undefined
 }
 
+/**
+ * Whether `host` is named in `COMPUTER_USE_SCRAPE_ALLOWED_HOSTS`. An entry is a host name, matched exactly, or `*.`
+ * and a domain, for that domain and every name under it: `*.corp.example` allows `corp.example`,
+ * `wiki.corp.example` and `a.b.corp.example`, so an intranet does not have to be listed host by host. A bare `*` is
+ * ignored: allowing every host is what `COMPUTER_USE_SCRAPE_ALLOW_PRIVATE=true` is for.
+ */
+export function allowedHost(host: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const entries = (env.COMPUTER_USE_SCRAPE_ALLOWED_HOSTS ?? '').split(',').map(entry => entry.trim().toLowerCase()).filter(Boolean)
+  return entries.some(entry => {
+    if (entry === '*') return false
+    if (!entry.startsWith('*.')) return host === entry
+    const domain = entry.slice(2)
+    return host === domain || host.endsWith(domain)
+  })
+}
+
 export interface UrlCheck { ok: true; url: URL }
 export interface UrlRefusal { ok: false; error: 'url_not_allowed'; message: string; remediation: string[] }
 
@@ -63,8 +80,7 @@ export async function checkFetchUrl(
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return refuse(`Only http and https URLs are fetched, not ${url.protocol}`)
   if (env.COMPUTER_USE_SCRAPE_ALLOW_PRIVATE === 'true') return { ok: true, url }
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
-  const allowed = (env.COMPUTER_USE_SCRAPE_ALLOWED_HOSTS ?? '').split(',').map(entry => entry.trim().toLowerCase()).filter(Boolean)
-  if (allowed.includes(host)) return { ok: true, url }
+  if (allowedHost(host, env)) return { ok: true, url }
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     return refuse(`${host} is a local name`)
   }
